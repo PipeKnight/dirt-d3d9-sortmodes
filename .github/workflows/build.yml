@@ -1,8 +1,6 @@
 # Builds d3d9.dll on every push and pull request.
-# Pushing a tag such as v1.0.0 also attests the build, scans the DLL on
-# VirusTotal and publishes a GitHub release with the checksum and scan link.
-#
-# Needs the repository secret VT_API_KEY, a free VirusTotal API key.
+# Pushing a tag such as v1.0.0 also attests the build and publishes a
+# GitHub release with the checksums.
 
 name: Build
 
@@ -103,14 +101,6 @@ jobs:
         with:
           name: dirt-d3d9-sortmodes
 
-      - name: Scan d3d9.dll on VirusTotal
-        id: virustotal
-        uses: crazy-max/ghaction-virustotal@v5
-        with:
-          vt_api_key: ${{ secrets.VT_API_KEY }}
-          files: d3d9.dll
-          request_rate: 4   # free API limit: 4 requests per minute
-
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -143,12 +133,6 @@ jobs:
             echo '```'
             echo "gh attestation verify d3d9.dll -R ${GH_REPO}"
             echo '```'
-            echo
-            echo "## VirusTotal"
-            echo
-            # Link by file hash: permanent, and always shows the latest scan.
-            dll_sha256=$(grep " d3d9.dll$" SHA256SUMS.txt | cut -c1-64)
-            echo "- [d3d9.dll](https://www.virustotal.com/gui/file/$dll_sha256). The first scan can take a few minutes to finish."
             echo
             echo "A small unsigned DLL that wraps Windows' d3d9.dll can trigger a few heuristic detections. The source and the build attestation above show exactly what it contains."
           } > notes.md

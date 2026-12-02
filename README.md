@@ -36,10 +36,10 @@ Both are tested with the Steam versions on a Ryzen 7 5700X (8 cores, 16 threads)
 
 ## Download
 
-Prebuilt DLLs are on the [Releases](https://github.com/vladimir-djokic/dirt-d3d9-sortmodes/releases) page. GitHub Actions builds them from this repository's source. Each release lists the SHA-256 checksum and a VirusTotal scan link. To confirm a DLL was built here, run:
+Prebuilt DLLs are on the [Releases](https://github.com/PipeKnight/dirt-d3d9-sortmodes/releases) page. GitHub Actions builds them from this repository's source. Each release lists the SHA-256 checksums. To confirm a DLL was built here, run:
 
 ```bash
-gh attestation verify d3d9.dll -R vladimir-djokic/dirt-d3d9-sortmodes
+gh attestation verify d3d9.dll -R PipeKnight/dirt-d3d9-sortmodes
 ```
 
 ## Install
