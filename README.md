@@ -4,7 +4,7 @@
 >
 > - **Tool:** [Claude Code](https://claude.com/claude-code) by Anthropic, in the Claude desktop app.
 > - **Models:** Claude Opus 5.5 (`claude-opus-5-5`) did the WinDbg crash-dump analysis, found the root causes and wrote the proxy, Makefile and documentation. Claude Fable 5.1 (`claude-fable-5-1`) did the first look at the crash logs.
-> - **What it found:** DiRT and GRID both break on a TV that reports a long, unsorted list of display modes. DiRT crashes when modes arrive out of order. In both games, a long list overflows a small hardware-settings memory pool and the game crashes at startup. Each game also needs one edit to its own files, for an unrelated bug. See [Which fixes each game needs](#which-fixes-each-game-needs).
+> - **What it found:** DiRT and GRID both break on a TV that reports a long, unsorted list of display modes. DiRT crashes when modes arrive out of order. In both games, a long list overflows a small hardware-settings memory pool and the game crashes at startup. DiRT also crashes when a race loads on a CPU with 8 or more logical processors; the DLL fixes that too. GRID needs one edit to its own files, for an unrelated bug. See [Which fixes each game needs](#which-fixes-each-game-needs).
 >
 > Review the code before you use it, as you would any third-party DLL.
 
@@ -23,12 +23,13 @@ Both are tested with the Steam versions on a Ryzen 7 5700X (8 cores, 16 threads)
 |---|---|---|
 | This DLL | Yes | Yes |
 | `d3d9_sortmodes.ini` | `refresh=` your in-game refresh rate | `only_aspect=16:9` and `refresh=` your in-game refresh rate |
-| Edit to the game's files | [CPU core-count fix](#dirt-cpu-core-count-fix), for crashes when a race loads | [Resolution cap fix](#grid-resolution-cap-fix), for resolutions stuck at 1280 wide |
+| CPU core count | Fixed by this DLL with `cpu_cores=4`, set in DiRT's default settings file. See [CPU core-count fix](#dirt-cpu-core-count-fix), for crashes when a race loads | Not needed |
+| Edit to the game's files | None. The manual core-count edit stays as a fallback | [Resolution cap fix](#grid-resolution-cap-fix), for resolutions stuck at 1280 wide |
 | Windows set to the UTF-8 code page | No effect. DiRT doesn't use `StrStrIA`, so `empty_search_fix` changes nothing there | Fixed by this DLL, on by default. See [GRID: UTF-8 code page crash](#grid-utf-8-code-page-crash) |
 
 ## Files
 
-- `d3d9_sortmodes.cpp` — the proxy, about 300 lines.
+- `d3d9_sortmodes.cpp` — the proxy, about 350 lines.
 - `d3d9.def` — the exported functions.
 - `d3d9_sortmodes.ini` — default settings for DiRT.
 - `d3d9_sortmodes.grid.ini` — default settings for GRID. Install it as `d3d9_sortmodes.ini`.
@@ -59,6 +60,7 @@ log=1              ; write the mode list to d3d9_sortmodes.log
 
 [compat]
 empty_search_fix=1 ; default 1, fixes GRID's crash under the UTF-8 code page
+cpu_cores=4        ; default 0 (off), report at most 4 processors; fixes DiRT's race-load crash
 ```
 
 - **`refresh`** keeps the mode list short. Both games store detected modes in a small, fixed memory pool: 100 KB in DiRT and 16 KB in GRID. A display reporting hundreds of modes overflows it, the settings stored after it are lost, and the game crashes at startup.
@@ -66,6 +68,7 @@ empty_search_fix=1 ; default 1, fixes GRID's crash under the UTF-8 code page
 - **`only_aspect`** shortens the list further. GRID's 16 KB pool needs it on displays with many modes.
 - **`log=1`** is useful for the first launch. Turn it off once everything works.
 - **`empty_search_fix`** is on unless you set it to 0. See [GRID: UTF-8 code page crash](#grid-utf-8-code-page-crash).
+- **`cpu_cores`** is off unless you set it. DiRT's settings file sets it to 4. See [DiRT: CPU core-count fix](#dirt-cpu-core-count-fix).
 
 To uninstall, delete `d3d9.dll`, plus the `.ini` and `.log` files if present.
 
@@ -77,15 +80,26 @@ Recommended `d3d9_sortmodes.ini`, with `refresh` matching your in-game rate:
 [modes]
 refresh=60
 log=0
+[compat]
+cpu_cores=4
 ```
 
 ### DiRT: CPU core-count fix
 
-This DLL gets DiRT to the menus. On a modern CPU, the game can still crash as soon as a race loads. That's a separate bug, and you fix it by editing one line in the game's own files.
+On a modern CPU, DiRT can crash as soon as a race loads. That's a separate bug from the display modes, and the DLL fixes it too when `cpu_cores=4` is set, as it is in DiRT's default settings file.
 
-**Cause:** DiRT picks a thread layout from the number of logical processors it detects. With 8 or more, it uses its 8-core layout. On a Ryzen 7 5700X (8 cores, 16 threads), that layout makes a background task request entry 2 of a table that holds only one entry, and the game crashes during race loading. The game's 4-core layout avoids it.
+**Cause:** DiRT picks a thread layout from the number of logical processors it detects. With 8 or more, it uses its 8-core layout. On a Ryzen 7 5700X (8 cores, 16 threads), that layout makes a background task request entry 2 of a table that holds only one entry, and the game crashes during race loading. The game's 4-core layout avoids it. The rules have layouts only for exactly 2, exactly 4, and 8 or more processors.
 
-**Fix:** back up the files first. Then, in the DiRT folder, open `system\hardware_settings_restrictions.xml` and find the rule for 8 or more cores:
+**Fix:** with `cpu_cores=4`, the DLL replaces DiRT's `GetSystemInfo` import with a wrapper that reports at most 4 processors. DiRT then picks its 4-core layout and writes it to its saved settings file, `hardware_settings_config.xml`. No game file needs editing. The log shows `cpu_cores: wrapped 1 GetSystemInfo and 0 GetNativeSystemInfo import(s), 20 processors reported as 4` when `log=1`. The DLL never reports more processors than the PC has.
+
+If you're updating from an older version of this DLL, `install` keeps your settings file, so add these lines to it:
+
+```ini
+[compat]
+cpu_cores=4
+```
+
+**Manual fallback:** without the DLL option, you can edit the game's files instead. Back up the files first. Then, in the DiRT folder, open `system\hardware_settings_restrictions.xml` and find the rule for 8 or more cores:
 
 ```xml
 <restrict_if name="cores" op="int_ge" value="8">
@@ -111,13 +125,15 @@ Steam's "Verify integrity of game files" restores the original rules file. If ra
 
 Tested with the retail version 1.2.0.0 on Windows 11, an i7-12700 (12 cores, 20 threads), an RTX 4070 at 2560x1440 that reports 232 display modes, and the UTF-8 code page (65001). The settings file was the repository's `d3d9_sortmodes.ini` with `log=1`.
 
-| DLL | CPU core-count fix | Result |
-|---|---|---|
-| No | Either | Crashes during the intro video, before any menu |
-| Yes | No | Menus work. The game crashes when a race loads |
-| Yes | Yes | The race loads and runs. No crash in 3.5 minutes of driving |
+| DLL | CPU core-count fix | Saved settings at start | Result |
+|---|---|---|---|
+| No | Either | 8-core layout | Crashes during the intro video, before any menu |
+| Yes | None | 8-core layout | Menus work. The game crashes when a race loads |
+| Yes | Manual edit | 4-core layout (edited) | The race loads and runs. No crash in 3.5 minutes of driving |
+| Yes | `cpu_cores=4` | 8-core layout | The game rewrites the saved settings with the 4-core layout. The race loads and runs, no crash |
+| Yes | `cpu_cores=4` | None (first start) | The game writes new saved settings with the 4-core layout. The race loads and runs, no crash |
 
-With 12 cores the game picks its 8-core layout, so the core-count fix is needed on this version too. The race runs used the MinGW build from the Makefile.
+With 12 cores the game picks its 8-core layout, so the core-count fix is needed on this version too. The `cpu_cores=4` runs used the unedited rules file. The race runs used the MinGW build from the Makefile.
 
 ## GRID (2008)
 
@@ -130,7 +146,7 @@ refresh=120
 log=0
 ```
 
-GRID doesn't need the CPU core-count fix. Its rules give every CPU with 4 or more cores the 4-core layout.
+GRID doesn't need the CPU core-count fix. Its rules give every CPU with 4 or more cores the 4-core layout. `cpu_cores` is off in `d3d9_sortmodes.grid.ini`. Turning it on does no harm. It was tested with `cpu_cores=0` and `cpu_cores=4` under the UTF-8 code page: in both runs the menus worked and a race ran for more than 3 minutes without a crash.
 
 ### GRID: resolution cap fix
 

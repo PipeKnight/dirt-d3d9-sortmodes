@@ -15,6 +15,7 @@
 //   log=1              ; write the returned mode lists to d3d9_sortmodes.log
 //   [compat]
 //   empty_search_fix=1 ; default 1, see "UTF-8 code page fix" below
+//   cpu_cores=4        ; default 0 (off), see "CPU core-count fix" below
 //
 // The refresh and only_aspect options exist because both games store the
 // detected mode list in a small fixed memory pool (100 KB in DiRT, 16 KB in
@@ -32,6 +33,14 @@
 // example the window title "Intel(R) Graphics Software" written with the (R)
 // sign), while code pages such as 1252 and 932 return NULL. The DLL wraps the
 // game's StrStrIA import so that an empty needle returns NULL there too.
+//
+// CPU core-count fix: DiRT picks its thread layout from the processor count that
+// GetSystemInfo reports. system/hardware_settings_restrictions.xml has layouts
+// for 2, 4 and 8 or more processors, and the 8-processor layout crashes DiRT
+// when a race loads on current PCs. With cpu_cores=N the DLL wraps the game's
+// GetSystemInfo (and GetNativeSystemInfo) import so that it reports at most N
+// processors, and only the first N of them in the active processor mask. The
+// game then chooses the layout for N. It never reports more than the PC has.
 //
 // Build (32-bit MinGW-w64):
 //   g++ -O2 -shared -static -s -o d3d9.dll d3d9_sortmodes.cpp d3d9.def -luuid
@@ -55,6 +64,7 @@ struct Settings {
     UINT refresh = 0;               // 0 = keep every refresh rate
     bool log = false;
     bool emptySearchFix = true;
+    UINT cpuCores = 0;              // 0 = report the real processor count
     wchar_t logPath[MAX_PATH] = L"";
 };
 static Settings g_cfg;
@@ -75,6 +85,7 @@ static void LoadSettings() {
     g_cfg.refresh = GetPrivateProfileIntW(L"modes", L"refresh", 0, ini);
     g_cfg.log = GetPrivateProfileIntW(L"modes", L"log", 0, ini) != 0;
     g_cfg.emptySearchFix = GetPrivateProfileIntW(L"compat", L"empty_search_fix", 1, ini) != 0;
+    g_cfg.cpuCores = GetPrivateProfileIntW(L"compat", L"cpu_cores", 0, ini);
 }
 
 static void Log(const char* fmt, ...) {
@@ -125,6 +136,44 @@ static void InstallEmptySearchFix() {
     g_realStrStrIA = reinterpret_cast<StrStrIA_t>(GetProcAddress(shlwapi, "StrStrIA"));
     int n = PatchExeImports(reinterpret_cast<FARPROC>(g_realStrStrIA), reinterpret_cast<void*>(Fixed_StrStrIA));
     Log("empty_search_fix: wrapped %d StrStrIA import(s), code page %u\n", n, GetACP());
+}
+
+typedef void(WINAPI* GetSystemInfo_t)(LPSYSTEM_INFO);
+static GetSystemInfo_t g_realGetSystemInfo = nullptr;
+static GetSystemInfo_t g_realGetNativeSystemInfo = nullptr;
+
+// Reports at most cpu_cores processors: the count and the lowest set bits of the mask.
+static void CapProcessors(LPSYSTEM_INFO info) {
+    if (!info || info->dwNumberOfProcessors <= g_cfg.cpuCores) return;
+    DWORD_PTR mask = 0, rest = info->dwActiveProcessorMask;
+    for (UINT kept = 0; rest && kept < g_cfg.cpuCores; ++kept) {
+        DWORD_PTR low = rest & (~rest + 1);
+        mask |= low;
+        rest &= ~low;
+    }
+    if (mask) info->dwActiveProcessorMask = mask;
+    info->dwNumberOfProcessors = g_cfg.cpuCores;
+}
+static void WINAPI Capped_GetSystemInfo(LPSYSTEM_INFO info) {
+    g_realGetSystemInfo(info);
+    CapProcessors(info);
+}
+static void WINAPI Capped_GetNativeSystemInfo(LPSYSTEM_INFO info) {
+    g_realGetNativeSystemInfo(info);
+    CapProcessors(info);
+}
+
+static void InstallCpuCoresFix() {
+    if (!g_cfg.cpuCores) return;
+    HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
+    g_realGetSystemInfo = reinterpret_cast<GetSystemInfo_t>(GetProcAddress(kernel32, "GetSystemInfo"));
+    g_realGetNativeSystemInfo = reinterpret_cast<GetSystemInfo_t>(GetProcAddress(kernel32, "GetNativeSystemInfo"));
+    int a = PatchExeImports(reinterpret_cast<FARPROC>(g_realGetSystemInfo), reinterpret_cast<void*>(Capped_GetSystemInfo));
+    int b = PatchExeImports(reinterpret_cast<FARPROC>(g_realGetNativeSystemInfo), reinterpret_cast<void*>(Capped_GetNativeSystemInfo));
+    SYSTEM_INFO real{};
+    if (g_realGetSystemInfo) g_realGetSystemInfo(&real);
+    Log("cpu_cores: wrapped %d GetSystemInfo and %d GetNativeSystemInfo import(s), %lu processors reported as %lu\n",
+        a, b, real.dwNumberOfProcessors, real.dwNumberOfProcessors > g_cfg.cpuCores ? static_cast<unsigned long>(g_cfg.cpuCores) : real.dwNumberOfProcessors);
 }
 
 static bool LoadReal() {
@@ -298,6 +347,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
         InitializeCriticalSection(&g_lock);
         LoadSettings();
         InstallEmptySearchFix();
+        InstallCpuCoresFix();
     }
     return TRUE;
 }
