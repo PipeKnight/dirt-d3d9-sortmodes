@@ -195,6 +195,8 @@ run-time lookup of StrStrIA: handed out the wrapper
 
 The display-mode sorting works on the GOG version without this change, because the game calls `Direct3DCreate9` through the DLL in both versions.
 
+Tested on Windows 11 with code page 65001 and `d3d9_sortmodes.grid.ini`. GOG version: with version 0.3.0, GRID crashed at `0x0080173f` 5 seconds after start. With the new DLL, the menus worked and a race ran for about 3.5 minutes without a crash; with `empty_search_fix=0` it crashed at the same address. Steam version, new DLL: the menus worked and a race ran for about 4 minutes without a crash.
+
 ## Build
 
 Use 32-bit MinGW-w64, for example WinLibs i686, unpacked to `C:\mingw32`. It includes GNU Make as `mingw32-make`. Run these from the project folder in PowerShell, Command Prompt or Git Bash:
