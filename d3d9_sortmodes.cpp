@@ -176,6 +176,46 @@ static void InstallCpuCoresFix() {
         a, b, real.dwNumberOfProcessors, real.dwNumberOfProcessors > g_cfg.cpuCores ? static_cast<unsigned long>(g_cfg.cpuCores) : real.dwNumberOfProcessors);
 }
 
+// Packed executables (the GOG GRID.exe is UPX-packed) list only a stub import table in
+// their headers. The unpacker resolves the real imports later with GetProcAddress and
+// writes them into a table the headers don't describe, after this DLL has loaded, so
+// PatchExeImports can't reach them. The game can also look functions up by itself. So
+// the DLL also wraps the exe's own GetProcAddress import: when a lookup returns a
+// function that one of the fixes wraps, the caller gets the wrapper. The match is on
+// the returned address, so lookups by name or ordinal are both covered.
+typedef FARPROC(WINAPI* GetProcAddress_t)(HMODULE, LPCSTR);
+static GetProcAddress_t g_realGetProcAddress = nullptr;
+static volatile LONG g_lookupWraps = 0;
+
+static FARPROC WrapperFor(FARPROC f) {
+    if (!f) return nullptr;
+    if (g_cfg.emptySearchFix && f == reinterpret_cast<FARPROC>(g_realStrStrIA))
+        return reinterpret_cast<FARPROC>(Fixed_StrStrIA);
+    if (g_cfg.cpuCores && f == reinterpret_cast<FARPROC>(g_realGetSystemInfo))
+        return reinterpret_cast<FARPROC>(Capped_GetSystemInfo);
+    if (g_cfg.cpuCores && f == reinterpret_cast<FARPROC>(g_realGetNativeSystemInfo))
+        return reinterpret_cast<FARPROC>(Capped_GetNativeSystemInfo);
+    return nullptr;
+}
+
+static FARPROC WINAPI Wrapped_GetProcAddress(HMODULE module, LPCSTR name) {
+    FARPROC f = g_realGetProcAddress(module, name);
+    FARPROC w = WrapperFor(f);
+    if (!w) return f;
+    if (InterlockedIncrement(&g_lookupWraps) <= 16) {
+        if (IS_INTRESOURCE(name)) Log("run-time lookup of ordinal %u: handed out the wrapper\n", static_cast<unsigned>(reinterpret_cast<ULONG_PTR>(name)));
+        else Log("run-time lookup of %s: handed out the wrapper\n", name);
+    }
+    return w;
+}
+
+static void InstallLookupWrap() {
+    if (!g_realStrStrIA && !g_realGetSystemInfo && !g_realGetNativeSystemInfo) return;
+    g_realGetProcAddress = reinterpret_cast<GetProcAddress_t>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetProcAddress"));
+    int n = PatchExeImports(reinterpret_cast<FARPROC>(g_realGetProcAddress), reinterpret_cast<void*>(Wrapped_GetProcAddress));
+    Log("run-time lookups: wrapped %d GetProcAddress import(s)\n", n);
+}
+
 static bool LoadReal() {
     if (g_real) return true;
     wchar_t path[MAX_PATH];
@@ -348,6 +388,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
         LoadSettings();
         InstallEmptySearchFix();
         InstallCpuCoresFix();
+        InstallLookupWrap();
     }
     return TRUE;
 }

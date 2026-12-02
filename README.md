@@ -182,6 +182,19 @@ Windows can use UTF-8 as the system code page: Settings > Time & language > Lang
 
 Tested on Windows 11 with code page 65001. Without the fix, GRID crashed at `0x00801796` in every run. With the fix, it stayed in the menus. Under code pages 1251 and 1252, GRID runs the same with the fix as without it.
 
+### GRID: GOG version
+
+The GOG version's `GRID.exe` is packed with UPX. Its headers list only a short loader import table, and the unpacker looks up the game's real imports with `GetProcAddress` after the DLL has loaded. Up to version 0.3.0 the DLL patched only the import table in the headers, so the `StrStrIA` fix never reached the game: under the UTF-8 code page the GOG version crashed at `0x0080173f`, 10 seconds after start.
+
+In later versions the DLL also wraps the game's `GetProcAddress` import. When a lookup returns a function that one of the fixes replaces (`StrStrIA`, `GetSystemInfo` or `GetNativeSystemInfo`), the game gets the wrapper instead. This works for any packed executable, not only GRID's. With `log=1` the log shows:
+
+```
+run-time lookups: wrapped 1 GetProcAddress import(s)
+run-time lookup of StrStrIA: handed out the wrapper
+```
+
+The display-mode sorting works on the GOG version without this change, because the game calls `Direct3DCreate9` through the DLL in both versions.
+
 ## Build
 
 Use 32-bit MinGW-w64, for example WinLibs i686, unpacked to `C:\mingw32`. It includes GNU Make as `mingw32-make`. Run these from the project folder in PowerShell, Command Prompt or Git Bash:
