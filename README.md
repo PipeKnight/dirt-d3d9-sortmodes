@@ -15,7 +15,7 @@ It makes these Codemasters games run on modern PCs with large displays:
 - **Colin McRae: DiRT** (2007)
 - **Race Driver: GRID** (2008)
 
-Both are tested with the Steam versions on a Ryzen 7 5700X (8 cores, 16 threads), an RTX 3080 and an LG 4K TV that reports 217 display modes.
+Both are tested with the Steam versions on a Ryzen 7 5700X (8 cores, 16 threads), an RTX 3080 and an LG 4K TV that reports 217 display modes. DiRT is also tested with the retail (non-Steam) version 1.2.0.0 on an i7-12700 (12 cores, 20 threads) and an RTX 4070 that reports 232 display modes, with Windows set to the UTF-8 code page. See [DiRT: retail version test](#dirt-retail-version-test).
 
 ## Which fixes each game needs
 
@@ -24,7 +24,7 @@ Both are tested with the Steam versions on a Ryzen 7 5700X (8 cores, 16 threads)
 | This DLL | Yes | Yes |
 | `d3d9_sortmodes.ini` | `refresh=` your in-game refresh rate | `only_aspect=16:9` and `refresh=` your in-game refresh rate |
 | Edit to the game's files | [CPU core-count fix](#dirt-cpu-core-count-fix), for crashes when a race loads | [Resolution cap fix](#grid-resolution-cap-fix), for resolutions stuck at 1280 wide |
-| Windows set to the UTF-8 code page | Not tested | Fixed by this DLL, on by default. See [GRID: UTF-8 code page crash](#grid-utf-8-code-page-crash) |
+| Windows set to the UTF-8 code page | No effect. DiRT doesn't use `StrStrIA`, so `empty_search_fix` changes nothing there | Fixed by this DLL, on by default. See [GRID: UTF-8 code page crash](#grid-utf-8-code-page-crash) |
 
 ## Files
 
@@ -103,9 +103,21 @@ to this:
 <threadStrategy parallelUpdateRender="true" workerMapFile="system/workerMap4Core.xml" forceFeedbackProcessor="3" dvdStorageProcessor="3" dataSetMonitorProcessor="3" renderProcessor="0" updateProcessor="2" fileStreamProcessor="3" />
 ```
 
-Make the same change to the `threadStrategy` line in DiRT's saved settings file, `hardware_settings_config.xml`. In the Steam version it's in the `hardwaresettings` folder inside the game folder. Changing the rule alone isn't enough, because the game keeps using the layout in the saved settings until it rewrites them.
+Make the same change to the `threadStrategy` line in DiRT's saved settings file, `hardware_settings_config.xml`. In the Steam version it's in the `hardwaresettings` folder inside the game folder. In the retail version it's in `C:\Users\Public\Documents\Codemasters\DiRT\hardwaresettings`. Changing the rule alone isn't enough, because the game keeps using the layout in the saved settings until it rewrites them.
 
 Steam's "Verify integrity of game files" restores the original rules file. If races crash again after a verify, redo the edit.
+
+### DiRT: retail version test
+
+Tested with the retail version 1.2.0.0 on Windows 11, an i7-12700 (12 cores, 20 threads), an RTX 4070 at 2560x1440 that reports 232 display modes, and the UTF-8 code page (65001). The settings file was the repository's `d3d9_sortmodes.ini` with `log=1`.
+
+| DLL | CPU core-count fix | Result |
+|---|---|---|
+| No | Either | Crashes during the intro video, before any menu |
+| Yes | No | Menus work. The game crashes when a race loads |
+| Yes | Yes | The race loads and runs. No crash in 3.5 minutes of driving |
+
+With 12 cores the game picks its 8-core layout, so the core-count fix is needed on this version too. The race runs used the MinGW build from the Makefile.
 
 ## GRID (2008)
 
